@@ -13,7 +13,6 @@ cc_library_headers {
 cc_binary {
     name: "sensor-notifier",
     vendor: true,
-    cpp_std: "gnu++20",
 
     init_rc: ["sensor-notifier.rc"],
 
@@ -22,23 +21,29 @@ cc_binary {
         "notifiers/AodNotifier.cpp",
         "notifiers/LightNotifier.cpp",
         "notifiers/NonUiNotifier.cpp",
-        "notifiers/RawLightNotifier.cpp",
         "SensorNotifier.cpp",
-        "udals/CwbClient.cpp",
-        "udals/UDalsBleedCompensator.cpp",
         "utils/SensorNotifierUtils.cpp",
         "utils/SscCalApiWrapper.cpp",
     ],
 
     shared_libs: [
         "libbase",
-        "libdisplayconfig.qti",
         "libhidlbase",
-        "libjsoncpp",
-        "libnativewindow",
         "libutils",
         "android.frameworks.sensorservice@1.0",
-    ],
+    ] + select(soong_config_variable("xiaomi_sm8450_sensor_notifier", "extension_lib"), {
+        "libsensor-notifier-ext-udals": [
+            "libdisplayconfig.qti",
+            "libjsoncpp",
+            "libnativewindow",
+        ],
+        "//device/xiaomi/sm8450-common:libsensor-notifier-ext-udals": [
+            "libdisplayconfig.qti",
+            "libjsoncpp",
+            "libnativewindow",
+        ],
+        default: [],
+    }),
 
     whole_static_libs: select(soong_config_variable("xiaomi_sm8450_sensor_notifier", "extension_lib"), {
         any @ extension_lib: [
@@ -50,7 +55,6 @@ cc_binary {
     }),
 
     header_libs: [
-        "display_intf_headers",
         "generated_kernel_headers",
         "xiaomi_sm8450_sensor_notifier_headers",
     ],
@@ -70,5 +74,40 @@ cc_library_static {
 
     header_libs: [
         "xiaomi_sm8450_sensor_notifier_headers",
+    ],
+}
+
+cc_library_static {
+    name: "libsensor-notifier-ext-udals",
+    vendor: true,
+    cpp_std: "gnu++20",
+
+    srcs: [
+        "udals/CwbClient.cpp",
+        "udals/RawLightNotifier.cpp",
+        "udals/SensorNotifierExt.cpp",
+        "udals/UDalsBleedCompensator.cpp",
+    ],
+
+    shared_libs: [
+        "android.frameworks.sensorservice@1.0",
+        "libbase",
+        "libdisplayconfig.qti",
+        "libhidlbase",
+        "libjsoncpp",
+        "libnativewindow",
+        "libutils",
+    ],
+
+    header_libs: [
+        "display_intf_headers",
+        "generated_kernel_headers",
+        "xiaomi_sm8450_sensor_notifier_headers",
+    ],
+
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
     ],
 }

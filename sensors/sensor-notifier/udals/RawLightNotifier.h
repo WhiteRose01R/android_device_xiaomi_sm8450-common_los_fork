@@ -12,9 +12,9 @@
 #include <memory>
 #include <optional>
 
+#include "CwbClient.h"
 #include "SensorNotifier.h"
-#include "udals/CwbClient.h"
-#include "udals/UDalsBleedCompensator.h"
+#include "UDalsBleedCompensator.h"
 
 class RawLightNotifier : public SensorNotifier {
   public:
