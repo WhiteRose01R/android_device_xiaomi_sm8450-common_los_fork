@@ -63,7 +63,15 @@ bool parseCsvInts(const std::string& str, std::array<int, N>* out) {
 
 bool parseChannelScale(const Json::Value& value, std::array<float, 4>* out) {
     if (value.isString()) {
-        auto parts = android::base::Split(value.asString(), ",");
+        std::string trimmed = android::base::Trim(value.asString());
+        if (!trimmed.empty() && trimmed.back() == ',') {
+            trimmed.pop_back();
+            trimmed = android::base::Trim(trimmed);
+            if (!trimmed.empty() && trimmed.back() == ',') {
+                return false;
+            }
+        }
+        auto parts = android::base::Split(trimmed, ",");
         if (parts.size() != 4) {
             return false;
         }
@@ -89,6 +97,21 @@ bool parseChannelScale(const Json::Value& value, std::array<float, 4>* out) {
             (*out)[i] = v;
         }
         return true;
+    }
+    return false;
+}
+
+bool isPersistVersionCalibrated(const Json::Value& obj, const char* key) {
+    if (!obj.isMember(key)) {
+        return true;
+    }
+    const auto& val = obj[key];
+    if (val.isString()) {
+        int ver = 0;
+        return android::base::ParseInt(android::base::Trim(val.asString()), &ver) && ver > 0;
+    }
+    if (val.isInt()) {
+        return val.asInt() > 0;
     }
     return false;
 }
@@ -249,6 +272,8 @@ bool UDalsBleedCompensator::loadConfig(const std::string& path, UdalsGeometry* o
         }
 
         static constexpr std::array<const char*, 3> kKeys = {"data_r", "data_g", "data_b"};
+        static constexpr std::array<const char*, 3> kVerKeys = {"ver_r", "ver_g", "ver_b"};
+        const bool whiteCalibrated = isPersistVersionCalibrated(persistObj, "ver_w");
         CurveSet scaled = *curves;
         std::array<float, 3> peakScale = {1.0f, 1.0f, 1.0f};
         for (size_t c = 0; c < 3; ++c) {
@@ -256,22 +281,25 @@ bool UDalsBleedCompensator::loadConfig(const std::string& path, UdalsGeometry* o
             std::vector<CaliPoint> persistRef;
             size_t colIndex = 1;
             bool matched = false;
-            if (sources[c] == 0 && parseCurve(oriObj[kKeys[c]], 1, &oriRef) &&
+            if (sources[c] == 0 && isPersistVersionCalibrated(persistObj, kVerKeys[c]) &&
+                parseCurve(oriObj[kKeys[c]], 1, &oriRef) &&
                 parseCurve(persistObj[kKeys[c]], 1, &persistRef)) {
                 colIndex = 1;
                 matched = true;
-            } else if (sources[c] <= 1 && parseCurve(oriObj["data_w"], c + 2, &oriRef) &&
+            } else if (sources[c] <= 1 && whiteCalibrated &&
+                       parseCurve(oriObj["data_w"], c + 2, &oriRef) &&
                        parseCurve(persistObj["data_w"], c + 2, &persistRef)) {
                 colIndex = c + 2;
                 matched = true;
-            } else if (parseCurve(oriObj["data_w"], 1, &oriRef) &&
+            } else if (whiteCalibrated && parseCurve(oriObj["data_w"], 1, &oriRef) &&
                        parseCurve(persistObj["data_w"], 1, &persistRef)) {
                 colIndex = 1;
                 matched = true;
             }
             if (!matched || persistRef.size() < 2 ||
                 persistRef.back().brightness < oriRef.back().brightness * 0.5f) {
-                LOG(WARNING) << "Incomplete per-unit calibration table; using unity calibration";
+                LOG(WARNING) << "Incomplete or uncalibrated per-unit calibration table; using "
+                                "unity calibration";
                 return false;
             }
 
@@ -336,8 +364,21 @@ bool UDalsBleedCompensator::loadConfig(const std::string& path, UdalsGeometry* o
                 const auto& pAls = persistRoot["Als"];
                 bool scaleOk = true;
                 if (pAls.isMember("channel_scale")) {
-                    scaleOk = pAls["channel_scale"].isObject() &&
-                              parseChannelScale(pAls["channel_scale"]["scale_data"], &channelScale);
+                    const auto& cs = pAls["channel_scale"];
+                    if (!cs.isObject()) {
+                        scaleOk = false;
+                    } else if (isPersistVersionCalibrated(cs, "ver")) {
+                        const std::string normOwner =
+                                norm["owner"].isString() ? norm["owner"].asString() : "";
+                        const std::string scaleOwner =
+                                cs["owner"].isString() ? cs["owner"].asString() : "";
+                        if (!normOwner.empty() && !scaleOwner.empty() && scaleOwner != normOwner) {
+                            LOG(WARNING) << "Skipping channel_scale: owner '" << scaleOwner
+                                         << "' does not match config owner '" << normOwner << "'";
+                        } else {
+                            scaleOk = parseChannelScale(cs["scale_data"], &channelScale);
+                        }
+                    }
                 }
                 if (scaleOk) {
                     hasPersistAls = true;
