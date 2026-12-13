@@ -30,6 +30,7 @@ namespace {
 constexpr const char* kPersistCaliPath = "/mnt/vendor/persist/sensors/lightSensorCali.json";
 constexpr float kMinPersistScale = 0.5f;
 constexpr float kMaxPersistScale = 2.0f;
+constexpr float kMinPersistRefFraction = 0.02f;
 constexpr auto kWakeGateTimeout = std::chrono::milliseconds(250);
 constexpr auto kTransitionHoldTimeout = std::chrono::milliseconds(250);
 constexpr auto kBacklightRampDownHold = std::chrono::milliseconds(150);
@@ -304,8 +305,27 @@ bool UDalsBleedCompensator::loadConfig(const std::string& path, UdalsGeometry* o
             }
 
             const float chScale = scale[colIndex - 1];
-            const float minB = persistRef.front().brightness;
-            const float maxB = persistRef.back().brightness;
+            float minB = std::max(oriRef.front().brightness, persistRef.front().brightness);
+            const float maxB = std::min(oriRef.back().brightness, persistRef.back().brightness);
+            if (minB > maxB) {
+                LOG(WARNING) << "Per-unit calibration DBV range does not overlap reference; using "
+                                "unity calibration";
+                return false;
+            }
+            float oriPeak = 0.0f;
+            for (const auto& refPt : oriRef) {
+                oriPeak = std::max(oriPeak, refPt.bleedLux);
+            }
+            // Skip coarsely quantized low-DBV reference rows (<2% of peak counts) so a single
+            // quantization step cannot distort dark-room bleed compensation.
+            const float minReliableRef = oriPeak * kMinPersistRefFraction;
+            for (const auto& refPt : oriRef) {
+                if (refPt.brightness >= minB && refPt.brightness <= maxB &&
+                    refPt.bleedLux >= minReliableRef) {
+                    minB = refPt.brightness;
+                    break;
+                }
+            }
             float peakFactor = 1.0f;
             for (auto& pt : scaled[c]) {
                 const float qb = std::clamp(pt.brightness, minB, maxB);
