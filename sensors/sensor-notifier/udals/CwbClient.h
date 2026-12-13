@@ -73,6 +73,7 @@ class CwbClient {
     struct SessionState {
         SessionMode mode = SessionMode::kStopped;
         bool captureRequested = false;
+        bool cwbPaused = false;
         bool wasUnambiguousAmbientInLockout = false;
         bool aboveBleedRelevantLux = false;
         bool seedAnchorOnNextSample = false;
@@ -100,6 +101,7 @@ class CwbClient {
         uint32_t initFailures = 0;
         uint32_t consecutiveErrors = 0;
         uint32_t pendingStuckCount = 0;
+        uint32_t pendingStuckResets = 0;
         std::optional<TimePoint> lastDispatchTime;
         std::optional<TimePoint> retryAfter;
         std::optional<TimePoint> lastLockoutProbeTime;
