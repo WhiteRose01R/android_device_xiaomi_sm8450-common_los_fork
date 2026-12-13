@@ -46,6 +46,7 @@ constexpr auto kDrainTimeout = std::chrono::milliseconds(150);
 constexpr auto kLockoutProbeBaseInterval = std::chrono::seconds(2);
 constexpr uint32_t kMaxLockoutProbeShift = 2u;
 constexpr uint32_t kLockoutThreshold = 3u;
+constexpr uint32_t kMaxPendingStuckResets = 2u;
 
 constexpr std::array<float, 3> kDefaultRingWeights = {0.68f, 0.20f, 0.12f};
 
@@ -275,8 +276,8 @@ bool CwbClient::isActiveGen(uint64_t gen) const {
 }
 
 bool CwbClient::canRunWorkerLocked() const {
-    return mSession.mode != SessionMode::kStopped && !mInvalidRoi.load() && hasActiveBacklight() &&
-           !mSession.aboveBleedRelevantLux &&
+    return mSession.mode != SessionMode::kStopped && !mSession.cwbPaused && !mInvalidRoi.load() &&
+           hasActiveBacklight() && !mSession.aboveBleedRelevantLux &&
            (mSession.captureRequested || mSession.mode == SessionMode::kLockout);
 }
 
@@ -344,7 +345,7 @@ void CwbClient::onRawLuxSample(float rawLux) {
     float anchorRawLux = rawLux;
     {
         std::lock_guard<std::mutex> lock(mControlMutex);
-        if (!mRunning || mSession.mode == SessionMode::kStopped) {
+        if (!mRunning || mSession.mode == SessionMode::kStopped || mSession.cwbPaused) {
             return;
         }
         auto now = SteadyClock::now();
@@ -675,8 +676,9 @@ CwbClient::CaptureResult CwbClient::requestCwbSample(uint64_t currentGen) {
     std::optional<float> dispatchRawLux;
     {
         std::lock_guard<std::mutex> lock(mControlMutex);
-        if (!mRunning || mSession.mode == SessionMode::kStopped || mCaptureGen != currentGen ||
-            mCompensator == nullptr || mSession.aboveBleedRelevantLux || !hasActiveBacklight()) {
+        if (!mRunning || mSession.mode == SessionMode::kStopped || mSession.cwbPaused ||
+            mCaptureGen != currentGen || mCompensator == nullptr ||
+            mSession.aboveBleedRelevantLux || !hasActiveBacklight()) {
             return CaptureResult::kAborted;
         }
         if (mSession.latestRawLux) {
@@ -819,6 +821,7 @@ CwbClient::CaptureResult CwbClient::requestCwbSample(uint64_t currentGen) {
 
     mTiming.consecutiveErrors = 0;
     mTiming.pendingStuckCount = 0;
+    mTiming.pendingStuckResets = 0;
     mTiming.initFailures = 0;
     mTiming.retryAfter.reset();
 
@@ -927,9 +930,31 @@ void CwbClient::captureWorkerThread() {
 
         if (enterLockout && mTiming.pendingStuckCount >= kLockoutThreshold) {
             // A pending callback never arrived (lost HWC request or composer restart mid-flight):
-            // tear down the stuck session and buffer so lockout probes can reconnect cleanly.
+            // tear down the stuck session and buffer so lockout probes can reconnect cleanly, but
+            // cap repeated resets so a wedged callback path cannot hammer composer indefinitely.
             releaseCwbWorker(/*freeBuffer=*/true);
             mTiming.pendingStuckCount = 0;
+            if (++mTiming.pendingStuckResets >= kMaxPendingStuckResets) {
+                bool paused = false;
+                {
+                    std::lock_guard<std::mutex> lock(mControlMutex);
+                    if (mRunning && mSession.mode != SessionMode::kStopped &&
+                        mCaptureGen == currentGen) {
+                        mSession.cwbPaused = true;
+                        mSession.captureRequested = false;
+                        mSession.clearTriggerTracking();
+                        paused = true;
+                    }
+                }
+                if (paused) {
+                    LOG(WARNING) << "CWB callbacks unresponsive after "
+                                 << mTiming.pendingStuckResets
+                                 << " resets; pausing CWB until next display cycle";
+                    mTiming.lastLockoutProbeTime.reset();
+                    mTiming.retryAfter.reset();
+                    continue;
+                }
+            }
         }
 
         if (enterLockout) {

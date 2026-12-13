@@ -8,6 +8,7 @@
 
 #include <android-base/logging.h>
 #include <android-base/properties.h>
+#include <hidl/HidlTransportSupport.h>
 
 #include "SensorNotifierExt.h"
 #include "SscCalApi.h"
@@ -16,6 +17,8 @@
 #include "notifiers/NonUiNotifier.h"
 
 int main() {
+    android::hardware::configureRpcThreadpool(4, true /* callerWillJoin */);
+
     sp<ISensorManager> manager = ISensorManager::getService();
     if (manager == nullptr) {
         LOG(ERROR) << "failed to get ISensorManager";
@@ -39,10 +42,7 @@ int main() {
         notifier->activate();
     }
 
-    while (true) {
-        // Sleep to keep the notifiers alive
-        std::this_thread::sleep_for(std::chrono::seconds(10));
-    }
+    android::hardware::joinRpcThreadpool();
 
     // Should never reach this
     return EXIT_SUCCESS;
