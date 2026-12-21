@@ -337,6 +337,32 @@ TEST(UDalsStockModelTest, SpatialSamplingAndRoiAlignment) {
     EXPECT_NEAR(single[0], std::pow(100.0, 2.2) * 6.0, 1e-6);
     EXPECT_NEAR(single[1], std::pow(150.0, 2.2) * 1.0, 1e-6);
     EXPECT_NEAR(single[2], std::pow(200.0, 2.2) * 1.0, 1e-6);
+
+    // Sparse spatial weights: all-zero blocks are skipped while single-channel blocks still sum.
+    std::string sparseModelJson = makePerChannelModelJson();
+    const std::string origSpatial = R"("spatial": [
+            [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [2, 1, 2, 1, 2, 1, 2, 1, 2],
+            [0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.5, 1.5, 1.5]
+        ])";
+    const std::string sparseSpatial = R"("spatial": [
+            [0, 0, 0, 0, 3.0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 2.5, 0, 0, 0]
+        ])";
+    const size_t spatialPos = sparseModelJson.find(origSpatial);
+    ASSERT_TRUE(spatialPos != std::string::npos);
+    sparseModelJson.replace(spatialPos, origSpatial.size(), sparseSpatial);
+
+    UDalsStockModel sparseModel;
+    ASSERT_TRUE(sparseModel.loadFromStrings(sparseModelJson, config, std::nullopt, &error))
+            << error;
+    std::fill(buf.begin(), buf.end(), 255);
+    const UdalsRgb sparseWhite =
+            sparseModel.samplePixels(buf.data(), stride, geo.roiLeft, geo.roiTop);
+    EXPECT_DOUBLE_EQ(sparseWhite[0], std::pow(255.0, 2.2) * 9.0 * 3.0);
+    EXPECT_DOUBLE_EQ(sparseWhite[1], 0.0);
+    EXPECT_DOUBLE_EQ(sparseWhite[2], std::pow(255.0, 2.2) * 9.0 * 2.5);
 }
 
 TEST(UDalsStockModelTest, NormalMaxDbvAndHbmExtrapolation) {

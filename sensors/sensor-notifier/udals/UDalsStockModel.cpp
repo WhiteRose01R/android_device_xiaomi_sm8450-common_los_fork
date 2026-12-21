@@ -808,6 +808,10 @@ UdalsRgb UDalsStockModel::samplePixels(const uint8_t* rgba, size_t stridePixels,
     for (size_t by = 0; by < grid; ++by) {
         for (size_t bx = 0; bx < grid; ++bx) {
             const size_t block = by * grid + bx;
+            if (mSpatial[0][block] == 0.0 && mSpatial[1][block] == 0.0 &&
+                mSpatial[2][block] == 0.0) {
+                continue;
+            }
             for (size_t x = 0; x < blockSize; ++x) {
                 for (size_t y = 0; y < blockSize; ++y) {
                     const size_t py = offsetY + by * blockSize + y;
